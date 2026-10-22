@@ -1,0 +1,886 @@
+openapi: 3.1.0
+info:
+  title: 智能广告投放策略生成与执行 Agent - Backend API
+  description: |
+    智能广告投放策略生成与执行 Agent 后端 API 规范。
+
+    核心能力：
+    - 用户注册/登录（JWT 认证）
+    - 自然语言描述投放目标 → AI Agent 生成符合 StrategySchema 的结构化投放策略（SSE 流式）
+    - 在模拟广告平台中执行投放并返回结果
+    - 策略历史记录查询与详情
+    - RAG 知识库文档抓取入库与混合检索
+
+    技术栈：Python 3.12 + FastAPI + DeepSeek + 手写 Agent 循环。
+  version: 1.0.0
+  contact:
+    name: ad-agent project
+servers:
+  - url: http://localhost:8000
+    description: 本地开发环境
+  - url: https://api.example.com
+    description: 生产环境
+
+tags:
+  - name: Auth
+    description: 用户认证（注册 / 登录）
+  - name: Strategy
+    description: 投放策略生成（SSE 流式）与模拟执行
+  - name: History
+    description: 策略历史记录查询
+  - name: Knowledge
+    description: RAG 知识库管理（抓取入库 / 混合检索）
+
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: 用户注册
+      description: 使用用户名与密码注册新用户，成功后返回 JWT。
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '200':
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseToken'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 用户登录
+      description: 使用用户名与密码登录，成功后返回 JWT。
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseToken'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/strategies/generate:
+    post:
+      tags: [Strategy]
+      summary: 生成投放策略（SSE 流式）
+      description: |
+        调用 AI Agent 主循环生成符合 StrategySchema 的广告投放策略。
+
+        响应为 `text/event-stream`，事件类型：
+        - `event: log`     —— Agent 思考过程 / 工具调用日志，data 为 TaskLog
+        - `event: result`  —— 最终策略，data 为 StrategyResult
+        - `event: error`   —— 生成失败，data 为 ErrorEnvelope
+
+        事件顺序：`log*` → `result`（成功）或 `error`（失败）。
+      operationId: generateStrategy
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateRequest'
+      responses:
+        '200':
+          description: SSE 事件流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE 流，事件类型为 log / result / error
+              example: |
+                event: log
+                data: {"event":"plan","message":"已生成 4 个执行步骤","ts":"2026-10-19T10:00:00Z"}
+
+                event: log
+                data: {"event":"tool","tool":"query_platform_policy","message":"已查询抖音投放政策","latency_ms":320}
+
+                event: result
+                data: {"id":"0192f3c1","strategy":{...}}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/strategies/{id}/execute:
+    post:
+      tags: [Strategy]
+      summary: 执行模拟投放
+      description: 对指定策略调用模拟广告平台 API 执行投放，返回模拟投放结果。
+      operationId: executeStrategy
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StrategyId'
+      responses:
+        '200':
+          description: 执行成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseExecutionResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/strategies:
+    get:
+      tags: [History]
+      summary: 查询策略历史列表
+      description: 分页查询当前用户的策略历史，支持按状态、平台筛选。
+      operationId: listStrategies
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/StatusFilter'
+        - $ref: '#/components/parameters/PlatformFilter'
+      responses:
+        '200':
+          description: 分页结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseStrategyPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/strategies/{id}:
+    get:
+      tags: [History]
+      summary: 查询策略详情
+      description: 查询指定策略的详情，包含完整策略 JSON 与 Agent 任务链日志。
+      operationId: getStrategy
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StrategyId'
+      responses:
+        '200':
+          description: 策略详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseStrategyDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/knowledge/ingest:
+    post:
+      tags: [Knowledge]
+      summary: 抓取文档并入库
+      description: |
+        抓取指定 URL 的公开政策文档，清洗去噪、切片（512 token，重叠 50）、
+        BGE-small-zh 嵌入后写入 ChromaDB，并同步到 MySQL documents / chunks 表。
+      operationId: ingestKnowledge
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+      responses:
+        '200':
+          description: 抓取入库完成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseIngestResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/knowledge/search:
+    get:
+      tags: [Knowledge]
+      summary: 混合检索知识库
+      description: |
+        对知识库执行混合检索（BM25 关键词 + 向量余弦，分数归一化加权融合），
+        按 platform 可选过滤，取 top_k 并附带引用来源。
+      operationId: searchKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+          description: 检索查询文本
+        - name: top_k
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 5
+          description: 返回切片数，默认 5
+        - name: platform
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Platform'
+          description: 按广告平台过滤（可选）
+      responses:
+        '200':
+          description: 检索结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseChunkList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT 令牌，登录后由前端存于 Zustand + localStorage，请求头为 Authorization: Bearer <token>"
+
+  parameters:
+    StrategyId:
+      name: id
+      in: path
+      required: true
+      description: 策略 ID（UUID）
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 页码，从 1 开始，默认 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      required: false
+      description: 每页条数，默认 20，最大 100
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    StatusFilter:
+      name: status
+      in: query
+      required: false
+      description: 按策略状态筛选
+      schema:
+        $ref: '#/components/schemas/StrategyStatus'
+    PlatformFilter:
+      name: platform
+      in: query
+      required: false
+      description: 按广告平台筛选
+      schema:
+        $ref: '#/components/schemas/Platform'
+
+  schemas:
+    # ---------- 枚举 ----------
+    Platform:
+      type: string
+      enum: [douyin, wechat, weibo, xiaohongshu]
+      description: 广告投放平台
+    Goal:
+      type: string
+      enum: [awareness, conversion, traffic]
+      description: 营销目标
+    StrategyStatus:
+      type: string
+      enum: [pending, generating, completed, failed, executed]
+      description: 策略状态
+    TaskStatus:
+      type: string
+      enum: [pending, running, success, failed, retried]
+      description: Agent 执行任务 / 步骤状态
+    ExecutionStatus:
+      type: string
+      enum: [pending, running, success, failed]
+      description: 模拟投放执行状态
+    ToolName:
+      type: string
+      enum: [query_platform_policy, calculate_budget_split, generate_ad_copy, estimate_performance, save_to_memory]
+      description: Agent 可调用的工具名
+
+    # ---------- 通用响应包装 ----------
+    ApiResponse:
+      type: object
+      description: 统一响应包装，所有非 SSE 接口均返回此结构
+      required: [code, msg]
+      properties:
+        code:
+          type: integer
+          description: 业务状态码，0 表示成功
+          example: 0
+        data:
+          description: 业务数据，结构因接口而异
+        msg:
+          type: string
+          description: 提示信息
+          example: ok
+
+    ErrorEnvelope:
+      type: object
+      required: [code, msg]
+      properties:
+        code:
+          type: integer
+          description: 错误码，与 HTTP 状态码语义对应
+        msg:
+          type: string
+          description: 错误描述
+        detail:
+          type: string
+          description: 可选的错误细节（如校验字段路径）
+
+    # ---------- 认证 ----------
+    RegisterRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          description: 用户名
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: 密码（明文，由服务端哈希存储）
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          description: 用户名
+        password:
+          type: string
+          description: 密码
+    TokenResponse:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: JWT 令牌
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.xxx.yyy
+        token_type:
+          type: string
+          default: bearer
+          example: bearer
+    ApiResponseToken:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TokenResponse'
+
+    # ---------- 策略生成请求 ----------
+    GenerateRequest:
+      type: object
+      description: 投放策略生成请求，对应 StrategySchema 契约
+      required: [platform, budget, duration_days, audience, goal]
+      properties:
+        platform:
+          $ref: '#/components/schemas/Platform'
+        budget:
+          type: number
+          minimum: 100
+          description: 总预算（元），下限 100
+          example: 50000
+        duration_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          description: 投放周期（天），上限 90
+          example: 30
+        audience:
+          type: string
+          description: 目标受众描述
+          example: 25-35 岁一线城市女性，关注美妆与护肤
+        goal:
+          $ref: '#/components/schemas/Goal'
+        constraints:
+          type: string
+          description: 约束条件（可选）
+          example: 单日预算不超过 3000 元，禁用敏感词
+
+    # ---------- 策略结果（最终 JSON） ----------
+    BudgetSplit:
+      type: object
+      description: 分日预算
+      required: [day, budget]
+      properties:
+        day:
+          type: integer
+          description: 投放第几天，从 1 开始
+        budget:
+          type: number
+          description: 当日预算（元）
+    AdCopy:
+      type: object
+      description: 广告文案
+      required: [title, body, cta]
+      properties:
+        title:
+          type: string
+          description: 广告标题
+        body:
+          type: string
+          description: 广告正文
+        cta:
+          type: string
+          description: 行动号召按钮文案
+    PerformanceEstimate:
+      type: object
+      description: 投放效果预估
+      properties:
+        ctr:
+          type: number
+          description: 预估点击率（0-1）
+          example: 0.035
+        cpc:
+          type: number
+          description: 预估单次点击成本（元）
+          example: 1.8
+        impressions:
+          type: integer
+          description: 预估展示量
+        clicks:
+          type: integer
+          description: 预估点击量
+    BiddingAdvice:
+      type: object
+      description: 出价建议
+      properties:
+        strategy:
+          type: string
+          description: 出价策略
+          example: oCPM
+        bid:
+          type: number
+          description: 建议出价（元）
+    KnowledgeReference:
+      type: object
+      description: RAG 知识库引用来源
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          description: 来源文档标题
+        source_url:
+          type: string
+          format: uri
+          description: 来源 URL
+        snippet:
+          type: string
+          description: 命中文档片段
+
+    StrategyResult:
+      type: object
+      description: Agent 最终生成的结构化投放策略，对应 StrategySchema
+      required: [id, platform, budget, duration_days, audience, goal, budget_split, ad_copies, bidding, references]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 策略 ID
+        platform:
+          $ref: '#/components/schemas/Platform'
+        budget:
+          type: number
+          description: 总预算（元）
+        duration_days:
+          type: integer
+          description: 投放周期（天）
+        audience:
+          type: string
+          description: 目标受众
+        goal:
+          $ref: '#/components/schemas/Goal'
+        constraints:
+          type: string
+          description: 约束条件
+        budget_split:
+          type: array
+          description: 分日预算表
+          items:
+            $ref: '#/components/schemas/BudgetSplit'
+        ad_copies:
+          type: array
+          description: 广告文案列表
+          items:
+            $ref: '#/components/schemas/AdCopy'
+        bidding:
+          $ref: '#/components/schemas/BiddingAdvice'
+        estimate:
+          $ref: '#/components/schemas/PerformanceEstimate'
+        references:
+          type: array
+          description: RAG 知识库引用来源，用于可追溯
+          items:
+            $ref: '#/components/schemas/KnowledgeReference'
+        validated:
+          type: boolean
+          description: 是否通过 StrategySchema 校验（false 表示走降级模板）
+        retries:
+          type: integer
+          description: 结构化输出校验重试次数
+
+    # ---------- SSE 日志事件 ----------
+    TaskLog:
+      type: object
+      description: "SSE event: log 事件的数据载荷"
+      required: [event, message, ts]
+      properties:
+        event:
+          type: string
+          enum: [plan, tool, memory, finalize, guardrail]
+          description: 日志阶段
+        message:
+          type: string
+          description: 日志描述
+        step:
+          type: string
+          description: 当前步骤名
+        tool:
+          $ref: '#/components/schemas/ToolName'
+        input:
+          type: object
+          description: 工具调用入参
+          additionalProperties: true
+        output:
+          type: object
+          description: 工具调用结果
+          additionalProperties: true
+        latency_ms:
+          type: integer
+          description: 步骤耗时（毫秒）
+        ts:
+          type: string
+          format: date-time
+          description: 事件发生时间（ISO 8601）
+
+    # ---------- 模拟投放 ----------
+    ExecutionResult:
+      type: object
+      description: 模拟广告平台返回的投放执行结果
+      required: [strategy_id, mock_campaign_id, status]
+      properties:
+        strategy_id:
+          type: string
+          format: uuid
+        mock_campaign_id:
+          type: string
+          description: 模拟平台生成的投放计划 ID
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        impressions:
+          type: integer
+          description: 展示量
+        clicks:
+          type: integer
+          description: 点击量
+        cost:
+          type: number
+          description: 消耗金额（元）
+        ctr:
+          type: number
+          description: 实际点击率
+        started_at:
+          type: string
+          format: date-time
+    ApiResponseExecutionResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ExecutionResult'
+
+    # ---------- 策略模型（DB 对应） ----------
+    Strategy:
+      type: object
+      description: 策略概览（对应 strategies 表）
+      required: [id, platform, budget, audience, goal, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        platform:
+          $ref: '#/components/schemas/Platform'
+        budget:
+          type: number
+        audience:
+          type: string
+        goal:
+          $ref: '#/components/schemas/Goal'
+        status:
+          $ref: '#/components/schemas/StrategyStatus'
+        created_at:
+          type: string
+          format: date-time
+    Task:
+      type: object
+      description: Agent 执行任务 / 步骤日志（对应 tasks 表）
+      required: [id, strategy_id, step_name, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        strategy_id:
+          type: string
+          format: uuid
+        step_name:
+          type: string
+          description: 步骤名
+        tool_name:
+          $ref: '#/components/schemas/ToolName'
+        input_json:
+          type: object
+          description: 步骤入参
+          additionalProperties: true
+        output_json:
+          type: object
+          description: 步骤出参
+          additionalProperties: true
+        latency_ms:
+          type: integer
+          description: 步骤耗时
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+    StrategyDetail:
+      type: object
+      description: 策略详情（含任务链）
+      required: [id, platform, budget, audience, goal, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        platform:
+          $ref: '#/components/schemas/Platform'
+        budget:
+          type: number
+        audience:
+          type: string
+        goal:
+          $ref: '#/components/schemas/Goal'
+        status:
+          $ref: '#/components/schemas/StrategyStatus'
+        raw_json:
+          $ref: '#/components/schemas/StrategyResult'
+          description: 完整的策略 JSON
+        tasks:
+          type: array
+          description: Agent 任务链日志
+          items:
+            $ref: '#/components/schemas/Task'
+        execution:
+          $ref: '#/components/schemas/ExecutionResult'
+          description: 关联的模拟投放结果（未执行则为空）
+        created_at:
+          type: string
+          format: date-time
+
+    PageMeta:
+      type: object
+      required: [page, size, total, pages]
+      properties:
+        page:
+          type: integer
+          description: 当前页码
+        size:
+          type: integer
+          description: 每页条数
+        total:
+          type: integer
+          description: 总条数
+        pages:
+          type: integer
+          description: 总页数
+    StrategyPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Strategy'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    ApiResponseStrategyPage:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/StrategyPage'
+    ApiResponseStrategyDetail:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/StrategyDetail'
+
+    # ---------- 知识库 ----------
+    IngestRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: 待抓取的公开政策文档 URL
+        platform:
+          $ref: '#/components/schemas/Platform'
+          description: 归属广告平台（可选）
+    IngestResult:
+      type: object
+      required: [document_id, chunks_count]
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          description: 文档标题
+        source_url:
+          type: string
+          format: uri
+        chunks_count:
+          type: integer
+          description: 切片入库数量
+    ApiResponseIngestResult:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/IngestResult'
+
+    Chunk:
+      type: object
+      description: 知识库切片（对应 chunks 表）
+      required: [id, document_id, content, score]
+      properties:
+        id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          description: 所属文档标题
+        source_url:
+          type: string
+          format: uri
+        content:
+          type: string
+          description: 切片文本内容
+        score:
+          type: number
+          description: 检索相关度得分
+        platform:
+          $ref: '#/components/schemas/Platform'
+    ChunkList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chunk'
+    ApiResponseChunkList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ChunkList'
+
+  responses:
+    BadRequest:
+      description: 参数错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: 未认证，缺少或无效令牌
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ValidationError:
+      description: 请求体校验失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    TooManyRequests:
+      description: 请求过于频繁，触发限流
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
