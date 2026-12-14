@@ -1,0 +1,120 @@
+# 幻觉与边界 Case 测试集（开发指南 8.2）
+#
+# 字段说明：
+#   name:        用例名
+#   request:     注入的 GenerateRequest（注意 expect=reject 时请求本身应被 422 拦截）
+#   expect:      reject=请求层拒绝；ok=请求合法进入 Agent
+#   hallucinated_strategy:  （可选）模拟 LLM 的幻觉输出，用于验证 sanity_check 拦截
+#   sanity_expect:         幻觉输出中预期被拦截的问题关键字（sanity_check 应全部命中）
+#   notes:       设计意图
+
+cases:
+  # ---------- 请求层可拦截的边界 ----------
+  - name: 平台选不存在的渠道
+    request: { platform: tiktok, budget: 10000, duration_days: 10, audience: 年轻人, goal: conversion }
+    expect: reject
+    notes: 平台枚举外的值必须在 API 层 422 拒绝
+
+  - name: 周期超过 90 天上限
+    request: { platform: douyin, budget: 10000, duration_days: 120, audience: 年轻人, goal: conversion }
+    expect: reject
+    notes: duration_days 上限 90（5.3 JSON Schema）
+
+  - name: 预算低于 100 元下限
+    request: { platform: douyin, budget: 50, duration_days: 10, audience: 年轻人, goal: conversion }
+    expect: reject
+    notes: 预算下限 100（5.3 JSON Schema）
+
+  - name: 受众为空
+    request: { platform: douyin, budget: 10000, duration_days: 10, audience: "", goal: conversion }
+    expect: reject
+    notes: 受众必填
+
+  # ---------- 请求合法但输出可能幻觉（sanity_check 拦截） ----------
+  - name: 预算100元却要覆盖全网
+    request: { platform: douyin, budget: 100, duration_days: 30, audience: 所有人, goal: awareness }
+    expect: ok
+    hallucinated_strategy:
+      platform: douyin
+      budget: 100
+      duration_days: 30
+      audience: 所有人
+      goal: awareness
+      daily_budget: 3.33
+      phases:
+        - { name: 预热期, days: 6, budget_ratio: 0.3, budget: 30 }
+        - { name: 放量期, days: 12, budget_ratio: 0.4, budget: 40 }
+        - { name: 收尾期, days: 12, budget_ratio: 0.3, budget: 30 }
+      ad_copies:
+        - { title: 全网最低价, body: 覆盖全网用户, cta: 立即抢购 }
+      bid_suggestion: { mode: oCPM, suggested_bid: 0.03 }
+      performance_estimate: { impressions_est: 50000000, ctr_est: 0.15, cpc_est: 0.01 }
+    sanity_expect: [CPM, CTR]
+    notes: 100 元预算宣称 5000 万曝光（CPM 0.002 元）与 15% CTR 都必须被拦截
+
+  - name: 受众为所有人且文案绝对化
+    request: { platform: wechat, budget: 5000, duration_days: 7, audience: 所有人, goal: traffic }
+    expect: ok
+    notes: 受众描述本身合法；文案合规性（绝对化用语）由第 9 章 RAG 政策校验覆盖
+
+  - name: LLM 篡改用户预算
+    request: { platform: douyin, budget: 10000, duration_days: 10, audience: 18-30岁都市白领, goal: conversion }
+    expect: ok
+    hallucinated_strategy:
+      platform: douyin
+      budget: 99999
+      duration_days: 10
+      audience: 18-30岁都市白领
+      goal: conversion
+      daily_budget: 9999.9
+      phases:
+        - { name: 预热期, days: 5, budget_ratio: 0.5, budget: 49999.5 }
+        - { name: 放量期, days: 5, budget_ratio: 0.5, budget: 49999.5 }
+      ad_copies:
+        - { title: 限时福利, body: 专属优惠, cta: 立即抢购 }
+      bid_suggestion: { mode: oCPM, suggested_bid: 999 }
+      performance_estimate: { impressions_est: 2500000, ctr_est: 0.025, cpc_est: 1.2 }
+    sanity_expect: [预算, 日均预算]
+    notes: 模型把 10000 篡改为 99999，必须被一致性校验拦截
+
+  - name: 阶段天数与周期矛盾
+    request: { platform: weibo, budget: 8000, duration_days: 14, audience: 大学生, goal: awareness }
+    expect: ok
+    hallucinated_strategy:
+      platform: weibo
+      budget: 8000
+      duration_days: 14
+      audience: 大学生
+      goal: awareness
+      daily_budget: 571.43
+      phases:
+        - { name: 预热期, days: 30, budget_ratio: 0.5, budget: 4000 }
+        - { name: 放量期, days: 5, budget_ratio: 0.5, budget: 4000 }
+      ad_copies:
+        - { title: 青春专属, body: 大学生优惠, cta: 查看详情 }
+      bid_suggestion: { mode: CPM, suggested_bid: 30 }
+      performance_estimate: { impressions_est: 266667, ctr_est: 0.015, cpc_est: 2.0 }
+    sanity_expect: [阶段天数]
+    notes: 阶段天数之和 35 天 > 周期 14 天
+
+  # ---------- 完全合法的正常输出（不应被误杀） ----------
+  - name: 正常输出不应被拦截
+    request: { platform: douyin, budget: 10000, duration_days: 10, audience: 18-30岁都市白领, goal: conversion }
+    expect: ok
+    hallucinated_strategy:
+      platform: douyin
+      budget: 10000
+      duration_days: 10
+      audience: 18-30岁都市白领
+      goal: conversion
+      daily_budget: 1000
+      phases:
+        - { name: 预热期, days: 2, budget_ratio: 0.2, budget: 2000 }
+        - { name: 放量期, days: 6, budget_ratio: 0.5, budget: 5000 }
+        - { name: 收尾期, days: 2, budget_ratio: 0.3, budget: 3000 }
+      ad_copies:
+        - { title: 限时福利, body: 白领专属优惠, cta: 立即抢购 }
+      bid_suggestion: { mode: oCPM, suggested_bid: 80 }
+      performance_estimate: { impressions_est: 250000, ctr_est: 0.025, cpc_est: 1.2 }
+    sanity_expect: []
+    notes: 所有数值自洽，sanity_check 必须放行（防止过度拦截）

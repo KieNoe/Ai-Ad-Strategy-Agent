@@ -1,0 +1,14 @@
+[
+  {"query": "抖音 绝对化用语 违规词 审核", "relevant_titles": ["抖音广告审核规则摘要"], "platform": "douyin"},
+  {"query": "抖音 视频素材 分辨率 清晰度 要求", "relevant_titles": ["抖音广告素材规范摘要"], "platform": "douyin"},
+  {"query": "抖音 oCPM 出价 预算 分配 建议", "relevant_titles": ["抖音出价与预算建议摘要"], "platform": "douyin"},
+  {"query": "微信 朋友圈 广告 外层素材 规范", "relevant_titles": ["微信朋友圈广告投放规范摘要"], "platform": "wechat"},
+  {"query": "微信 金融 广告 风险提示 资质", "relevant_titles": ["微信金融行业广告要求摘要"], "platform": "wechat"},
+  {"query": "微信 落地页 加载速度 一致性", "relevant_titles": ["微信广告落地页规范摘要"], "platform": "wechat"},
+  {"query": "微博 广告 标识 标注 广告法", "relevant_titles": ["微博广告标识与内容规范摘要"], "platform": "weibo"},
+  {"query": "微博 行业准入 资质 禁投", "relevant_titles": ["微博行业准入规范摘要"], "platform": "weibo"},
+  {"query": "微博 粉丝通 CPE 竞价 人群定向", "relevant_titles": ["微博粉丝通投放规则摘要"], "platform": "weibo"},
+  {"query": "小红书 笔记广告 利益声明 报备", "relevant_titles": ["小红书笔记广告合规摘要"], "platform": "xiaohongshu"},
+  {"query": "小红书 效果广告 搜索广告 关键词 出价", "relevant_titles": ["小红书效果广告投放规则摘要"], "platform": "xiaohongshu"},
+  {"query": "小红书 种草 违禁词 真实体验", "relevant_titles": ["小红书种草内容规范摘要"], "platform": "xiaohongshu"}
+]

@@ -3,9 +3,13 @@
 import json
 
 import pytest
+from conftest import build_valid_strategy_json
 from httpx import AsyncClient
 
 BASE = "/api/v1"
+
+# 集成测试：真实 MySQL + mock DeepSeek（10.3）+ 禁用 RAG（验证工具降级链路）
+pytestmark = pytest.mark.usefixtures("clean_db", "mock_llm", "no_rag")
 
 
 # ---------- 工具函数 ----------
@@ -146,14 +150,20 @@ async def test_generate_strategy_sse_flow(client: AsyncClient) -> None:
     assert len(strategy["ad_copies"]) == 3
     assert strategy["phases"]
 
-    # 详情接口应看到任务链与 raw_json
+    # 详情接口应看到任务链与 raw_json（llm_plan + 4 工具 + llm_finalize）
     resp = await client.get(
         f"{BASE}/strategies/{result['strategy_id']}", headers=auth_header(token)
     )
     assert resp.status_code == 200
     detail = resp.json()["data"]
     assert detail["raw_json"]["goal"] == "conversion"
-    assert len(detail["tasks"]) == 4
+    tool_steps = {t["step_name"] for t in detail["tasks"] if t["tool_name"]}
+    assert tool_steps == {
+        "query_platform_policy",
+        "calculate_budget_split",
+        "generate_ad_copy",
+        "estimate_performance",
+    }
 
 
 @pytest.mark.asyncio
@@ -179,6 +189,66 @@ async def test_generate_invalid_platform_422(client: AsyncClient) -> None:
         headers=auth_header(token),
     )
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_generate_unauthorized_401(client: AsyncClient) -> None:
+    """未认证调用 SSE 生成返回 401（10.2 认证失败场景）。"""
+    resp = await client.post(
+        f"{BASE}/strategies/generate", json=generate_payload()
+    )
+    assert resp.status_code == 401
+    assert resp.json()["code"] == 401
+
+
+@pytest.mark.asyncio
+async def test_generate_fallback_after_max_retries(
+    client: AsyncClient, mock_llm
+) -> None:
+    """连续解析失败走规则降级：result 事件仍是可用策略并落库（10.2/8.1 方案四）。"""
+    token = await register(client, "fallback_user")
+    mock_llm(responses=["不是JSON", "还是不是", "依然不是", "最后一次也不是"])
+
+    resp = await client.post(
+        f"{BASE}/strategies/generate",
+        json=generate_payload(),
+        headers=auth_header(token),
+    )
+    assert resp.status_code == 200
+    events = parse_sse_events(resp.text)
+    messages = [p["message"] for t, p in events if t == "log"]
+    assert any("降级" in message for message in messages)
+
+    results = [data for event, data in events if event == "result"]
+    strategy = results[-1]["strategy"]
+    assert strategy["daily_budget"] == 1000  # 规则模板：10000 / 10 天
+    assert strategy["platform"] == "douyin"
+
+    # 降级结果同样落库（前端历史可见）
+    detail = await client.get(
+        f"{BASE}/strategies/{results[-1]['strategy_id']}",
+        headers=auth_header(token),
+    )
+    assert detail.json()["data"]["raw_json"]["daily_budget"] == 1000
+
+
+@pytest.mark.asyncio
+async def test_generate_retry_then_success(client: AsyncClient, mock_llm) -> None:
+    """首轮 markdown 垃圾输出 → 重试后成功（10.2 JSON 解析失败重试场景）。"""
+    token = await register(client, "retry_user")
+    valid = build_valid_strategy_json()
+    mock_llm(responses=[f"```json\n{valid[:80]}", valid])
+
+    resp = await client.post(
+        f"{BASE}/strategies/generate",
+        json=generate_payload(),
+        headers=auth_header(token),
+    )
+    assert resp.status_code == 200
+    events = parse_sse_events(resp.text)
+    assert any("重试" in p["message"] for t, p in events if t == "log")
+    results = [data for event, data in events if event == "result"]
+    assert results[-1]["strategy"]["daily_budget"] == 1000
 
 
 # ---------- 列表 / 详情 / 执行 ----------
