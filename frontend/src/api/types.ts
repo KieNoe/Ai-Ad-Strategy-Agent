@@ -73,6 +73,9 @@ export interface Task {
   input_json: Record<string, unknown> | null
   output_json: Record<string, unknown> | null
   latency_ms: number | null
+  /** LLM 步骤的 token 用量（仅 llm_plan/llm_finalize 有值，见 8.3） */
+  prompt_tokens: number | null
+  completion_tokens: number | null
   status: string
 }
 
@@ -112,12 +115,14 @@ export interface GenerateResultEvent {
   strategy: StrategyJson
 }
 
-/** 知识库检索片段（第 9 章接入后启用） */
-export interface ChunkRead {
-  id: number
+/** 知识库检索结果（/knowledge/search 返回，见 5.2/9.4） */
+export interface ChunkSearchResult {
+  id: string
   document_id: number
+  title: string
+  platform: string
   content: string
-  embedding_id: string | null
+  score: number
 }
 
 /** 后端统一响应格式（见开发指南 5.1） */
