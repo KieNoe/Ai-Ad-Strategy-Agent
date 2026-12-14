@@ -6,12 +6,10 @@
 
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
-from alembic import context
+from sqlalchemy import engine_from_config, pool
 
 import app.models  # noqa: F401  导入全部模型，注册到 Base.metadata
+from alembic import context
 from app.config import get_settings
 from app.models.base import Base
 
