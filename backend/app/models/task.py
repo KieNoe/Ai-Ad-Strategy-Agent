@@ -25,6 +25,9 @@ class Task(Base):
     input_json: Mapped[dict | None] = mapped_column(JSON)
     output_json: Mapped[dict | None] = mapped_column(JSON)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
+    # LLM 调用的 token 用量（仅 llm_plan/llm_finalize 步骤有值，见 8.3）
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default="success")
 
     strategy: Mapped["Strategy"] = relationship(back_populates="tasks")

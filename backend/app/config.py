@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-chat"
     deepseek_temperature: float = 0.3
     deepseek_max_retries: int = 3
+    # 单次回复上限，防止 JSON 被截断（8.1 排查方向 4）
+    deepseek_max_tokens: int = 2000
+    # 规划阶段模型：留空则与 deepseek_model 一致；复杂规划可切 deepseek-reasoner（8.3 混合模型）
+    deepseek_planning_model: str = ""
 
     mysql_host: str = "localhost"
     mysql_port: int = 3306

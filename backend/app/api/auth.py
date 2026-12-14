@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.core import security
 from app.core.exceptions import ConflictError, UnauthorizedError
-from app.deps import CurrentUser, DbSession
+from app.deps import DbSession
 from app.models import User
 from app.schemas.auth import TokenResponse, UserLogin, UserRegister
 from app.schemas.common import ApiResponse, ok

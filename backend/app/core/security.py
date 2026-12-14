@@ -4,7 +4,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -38,7 +38,7 @@ class TokenPayload:
 
 def create_access_token(user_id: int) -> str:
     """签发 JWT（HS256），过期时间取自配置 `JWT_EXPIRE_MINUTES`。"""
-    expire = datetime.now(timezone.utc) + timedelta(
+    expire = datetime.now(UTC) + timedelta(
         minutes=settings.jwt_expire_minutes
     )
     payload = {"sub": str(user_id), "exp": expire}

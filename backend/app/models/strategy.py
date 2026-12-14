@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from app.models.task import Task
 
 
-class StrategyStatus(str, enum.Enum):
+class StrategyStatus(enum.StrEnum):
     """策略生命周期状态（见开发指南 4.2：strategies.status 用枚举类型）。"""
 
     DRAFT = "draft"  # 已生成待用户确认

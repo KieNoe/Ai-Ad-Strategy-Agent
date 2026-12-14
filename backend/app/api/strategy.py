@@ -1,8 +1,6 @@
 """策略接口：列表 / 详情 / SSE 流式生成 / 模拟执行（见开发指南 5.2、5.4）。"""
 
-import asyncio
 from collections.abc import AsyncGenerator
-from decimal import Decimal
 
 from fastapi import APIRouter, Query, status
 from fastapi.concurrency import run_in_threadpool
@@ -14,8 +12,8 @@ from app.core import agent
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.core.sse import format_sse
 from app.deps import CurrentUser, DbSession
-from app.models import ExecutionResult, Strategy, StrategyStatus, Task
 from app.mock_ad_platform import api as mock_platform
+from app.models import ExecutionResult, Strategy, StrategyStatus, Task
 from app.schemas.common import ApiResponse, ok
 from app.schemas.execution_result import ExecutionResultRead
 from app.schemas.strategy import GenerateRequest, StrategyDetail, StrategyRead
@@ -104,7 +102,7 @@ async def generate_strategy(
 
     事件协议：`event: log` 思考过程 / `event: task` 工具调用记录 /
     `event: result` 最终策略 JSON / `event: error` 失败信息。
-    Agent 主循环见 `app.core.agent.run()`（第 7 章替换为 DeepSeek 实现）。
+    Agent 主循环见 `app.core.agent.run()`（第 7 章：DeepSeek + 手写循环）。
     """
     goal_text = _compose_goal_text(body)
     strategy = Strategy(
@@ -119,7 +117,9 @@ async def generate_strategy(
 
     async def event_stream() -> AsyncGenerator[str, None]:
         try:
-            async for event_type, payload in agent.run(body):
+            async for event_type, payload in agent.run(
+                body, user_id=current_user.id
+            ):
                 if event_type == "task":
                     await run_in_threadpool(_persist_task, db, strategy.id, payload)
                 elif event_type == "result":
@@ -156,7 +156,7 @@ def _persist_new_strategy(db, strategy: Strategy) -> None:
 
 
 def _persist_task(db, strategy_id: int, payload: dict) -> None:
-    """线程池中落库 Agent 步骤日志（tasks 表，4.2）。"""
+    """线程池中落库 Agent 步骤日志（tasks 表，4.2；token 用量见 8.3）。"""
     db.add(
         Task(
             strategy_id=strategy_id,
@@ -165,6 +165,8 @@ def _persist_task(db, strategy_id: int, payload: dict) -> None:
             input_json=payload.get("input"),
             output_json=payload.get("output"),
             latency_ms=payload.get("latency_ms"),
+            prompt_tokens=payload.get("prompt_tokens"),
+            completion_tokens=payload.get("completion_tokens"),
             status="success",
         )
     )
