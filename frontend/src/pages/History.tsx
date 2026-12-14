@@ -2,7 +2,7 @@ import { Alert, Button, Card, Descriptions, Drawer, Select, Space, Table, Tag } 
 import type { ColumnsType } from 'antd/es/table'
 import { useEffect, useState } from 'react'
 import { getStrategy, listStrategies } from '../api/strategy'
-import type { Platform, Strategy, StrategyDetail, StrategyStatus } from '../api/types'
+import type { Platform, Strategy, StrategyDetail, StrategyStatus, Task } from '../api/types'
 import { PLATFORM_LABELS, STRATEGY_STATUS_META } from '../utils/labels'
 import { formatDateTime, formatMoney } from '../utils/format'
 
@@ -198,6 +198,16 @@ export default function History() {
                     dataIndex: 'latency_ms',
                     key: 'latency_ms',
                     render: (v: number | null) => (v === null ? '-' : `${v} ms`),
+                  },
+                  {
+                    title: 'Token',
+                    key: 'tokens',
+                    render: (_, task: Task) =>
+                      task.prompt_tokens === null || task.completion_tokens === null ? (
+                        '-'
+                      ) : (
+                        <span>{`${task.prompt_tokens} / ${task.completion_tokens}`}</span>
+                      ),
                   },
                   {
                     title: '状态',

@@ -1,20 +1,19 @@
-import { Alert, Button, Card, Form, Input, InputNumber, List, Space, Typography } from 'antd'
+import { Alert, Button, Card, Form, Input, InputNumber, List, Space, Tag, Typography } from 'antd'
 import { App as AntdApp } from 'antd'
 import { useState } from 'react'
 import { ingestDocument, searchKnowledge } from '../api/knowledge'
-import type { ChunkRead } from '../api/types'
+import type { ChunkSearchResult } from '../api/types'
 import { KNOWLEDGE_NOT_READY_MSG } from '../utils/labels'
 
 /**
  * 知识库页（路由 `/knowledge`，开发指南 6.1/9.2）：
- * 文档抓取入库 + 检索测试。后端接口在第 9 章（RAG）实现，
- * 上线前调用会返回 404，页面给出友好提示而不崩溃。
+ * 文档抓取入库 + 混合检索测试（后端已上线，见第 9 章）。
  */
 export default function Knowledge() {
   const { message } = AntdApp.useApp()
   const [ingesting, setIngesting] = useState(false)
   const [searching, setSearching] = useState(false)
-  const [chunks, setChunks] = useState<ChunkRead[]>([])
+  const [chunks, setChunks] = useState<ChunkSearchResult[]>([])
 
   /** 404 时转换为友好提示（后端未上线） */
   const friendlyError = (error: unknown, fallback: string): string => {
@@ -49,10 +48,10 @@ export default function Knowledge() {
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Alert
-        type="info"
+        type="success"
         showIcon
-        message="知识库能力建设中"
-        description="抓取与检索后端将在第 9 章（RAG 知识库）上线；上线前可先行体验页面交互。"
+        message="RAG 知识库已上线"
+        description="支持抓取公开政策文档入库（切片 + BGE 嵌入 + ChromaDB）与 BM25+向量混合检索；检索评估报告见 docs/05-testing/rag-evaluation-report.md。"
       />
 
       <Card title="抓取政策文档入库" size="small">
@@ -102,8 +101,18 @@ export default function Knowledge() {
             renderItem={(chunk) => (
               <List.Item>
                 <List.Item.Meta
-                  title={<Typography.Text strong>#{chunk.id}</Typography.Text>}
-                  description={<Typography.Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 0 }}>{chunk.content}</Typography.Paragraph>}
+                  title={
+                    <Space size="small">
+                      <Typography.Text strong>{chunk.title}</Typography.Text>
+                      <Tag color="blue">{chunk.platform}</Tag>
+                      <Tag color="green">score {chunk.score.toFixed(3)}</Tag>
+                    </Space>
+                  }
+                  description={
+                    <Typography.Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 0 }}>
+                      {chunk.content}
+                    </Typography.Paragraph>
+                  }
                 />
               </List.Item>
             )}
