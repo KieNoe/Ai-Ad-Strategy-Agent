@@ -1,3 +1,7 @@
+# 智能广告投放策略生成与执行 Agent
+
+通过自然语言描述投放目标，由 AI Agent 规划并生成结构化广告投放策略（JSON Schema），用户确认后在模拟广告平台执行。
+
 ## 文档导航（AI 阅读指南）
 
 本部分旨在帮助 AI 工具或开发者快速理解项目文档结构。请根据当前任务优先阅读相关文档。
@@ -45,5 +49,3 @@
 > - 若需修改 Agent 逻辑，请先阅读 [`agent-design.md`](docs/02-architecture/agent-design.md) 和 [`agent-prompts.md`](docs/04-prompts/agent-prompts.md)。
 > - 若需调整知识库，请阅读 [`rag-knowledge-base.md`](docs/02-architecture/rag-knowledge-base.md)。
 > - 若需开发新功能，请从 [`PRD.md`](docs/01-requirements/PRD.md) 开始。
-
-# 
