@@ -2,6 +2,7 @@
 
 /** 将后端 Decimal 字符串格式化为 ¥1,234.50 */
 export function formatMoney(value: string | number): string {
+  if (typeof value === 'string' && value.trim() === '') return '-'
   const num = typeof value === 'number' ? value : Number(value)
   if (Number.isNaN(num)) return '-'
   return `¥${num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
