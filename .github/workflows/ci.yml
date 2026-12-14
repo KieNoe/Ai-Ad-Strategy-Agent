@@ -1,0 +1,163 @@
+# CI（开发指南 11.3）：lint → test → docker build（仅 main 分支推送镜像）
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # ---------- 后端核心测试（mock LLM，无需 Chroma/嵌入模型） ----------
+  backend-core:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: ad_agent
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -prootpass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - "6379:6379"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 uv 与 Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: 同步依赖（frozen）
+        run: uv sync --frozen --dev
+
+      - name: Lint（ruff）
+        run: uv run ruff check .
+
+      - name: 测试（pytest，排除 RAG 集成测试）
+        run: uv run pytest -m "not rag" -q
+        env:
+          MYSQL_HOST: 127.0.0.1
+          REDIS_URL: redis://127.0.0.1:6379/0
+
+  # ---------- RAG 集成测试（需要 Chroma + BGE 模型） ----------
+  backend-rag:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: ad_agent
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -prootpass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+      chroma:
+        image: chromadb/chroma:latest
+        ports:
+          - "8000:8000"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 uv 与 Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: 同步依赖（frozen）
+        run: uv sync --frozen --dev
+
+      - name: RAG 测试（召回率@5 验收）
+        run: uv run pytest -m rag -q
+        env:
+          MYSQL_HOST: 127.0.0.1
+          REDIS_URL: redis://127.0.0.1:6379/0
+          CHROMA_HOST: 127.0.0.1
+          CHROMA_PORT: "8000"
+
+  # ---------- 前端（lint + vitest + build） ----------
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 安装依赖（frozen）
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint（oxlint）
+        run: pnpm lint
+
+      - name: 单元测试（vitest）
+        run: pnpm test
+
+      - name: 构建（tsc + vite）
+        run: pnpm build
+
+  # ---------- 镜像构建推送（仅 main 分支，推送至 GHCR） ----------
+  docker-build:
+    needs: [backend-core, backend-rag, frontend]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 设置 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建并推送后端镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}/backend:latest
+            ghcr.io/${{ github.repository }}/backend:${{ github.sha }}
+
+      - name: 构建并推送前端镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}/frontend:latest
+            ghcr.io/${{ github.repository }}/frontend:${{ github.sha }}

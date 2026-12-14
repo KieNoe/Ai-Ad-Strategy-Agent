@@ -1,0 +1,6 @@
+# 构建上下文排除（frontend/）
+node_modules/
+dist/
+*.log
+.env
+.playwright-cli/

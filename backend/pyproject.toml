@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.0",
     "bcrypt>=5.0.0",
+    "beautifulsoup4>=4.15.0",
     "chromadb>=1.5.9",
     "cryptography>=50.0.2",
     "fastapi>=0.148.0",
@@ -16,7 +17,10 @@ dependencies = [
     "pydantic-settings>=2.16.0",
     "pyjwt>=2.15.1",
     "pymysql>=1.2.3",
+    "pyyaml>=6.0.3",
+    "rank-bm25>=0.2.2",
     "redis>=8.1.0",
+    "sentence-transformers>=6.2.0",
     "sqlalchemy>=2.1.5",
     "uvicorn>=0.54.0",
 ]
@@ -25,6 +29,16 @@ dependencies = [
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
 
+# torch 使用 CPU 源（RAG 嵌入模型推理无需 CUDA，避免拉取数 GB 的 GPU 构建）
+# explicit=true：该源仅服务于下方 [tool.uv.sources] 显式指定的 torch
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
 [tool.uv.build-backend]
 module-name = "app"
 module-root = "."
@@ -32,10 +46,25 @@ module-root = "."
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "rag: RAG 集成测试（需要 ChromaDB 与 BGE 嵌入模型，CI 中独立 job 运行）",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+exclude = ["alembic/versions", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
+# E501：中文注释/文档字符串常超 88 字符，交由人工把握
+# UP046/UP047：PEP 695 泛型语法较新，保持经典风格
+ignore = ["E501", "UP046", "UP047"]
 
 [dependency-groups]
 dev = [
     "asgi-lifespan>=2.1.0",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "ruff>=0.17.3",
 ]
